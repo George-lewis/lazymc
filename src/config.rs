@@ -248,6 +248,26 @@ pub struct Time {
     /// 0 to disable.
     #[serde(default = "default_wake_join_timeout")]
     pub wake_join_timeout: u32,
+
+    /// Log `Session from <ip> (user '<name>') established` once a proxied login connection has
+    /// lasted this many seconds and sent at least `session_established_bytes` to the client. Only a
+    /// player who passed authentication and the whitelist stays connected and receives world data,
+    /// so this marks a successful login with the client IP (e.g. to trust it in fail2ban/nftables).
+    /// 0 to disable.
+    #[serde(default = "default_session_established_after")]
+    pub session_established_after: u32,
+
+    /// Bytes sent to the client required for `session_established_after`.
+    #[serde(default = "default_session_established_bytes")]
+    pub session_established_bytes: u64,
+}
+
+fn default_session_established_after() -> u32 {
+    90
+}
+
+fn default_session_established_bytes() -> u64 {
+    1024 * 1024
 }
 
 fn default_wake_join_timeout() -> u32 {
@@ -260,6 +280,8 @@ impl Default for Time {
             sleep_after: 60,
             min_online_time: 60,
             wake_join_timeout: default_wake_join_timeout(),
+            session_established_after: default_session_established_after(),
+            session_established_bytes: default_session_established_bytes(),
         }
     }
 }

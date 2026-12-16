@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.12-gl.2 (fork, 2026-12-16)
+
+- Log `Session from <ip> (user '<name>') established` once a proxied login connection has lasted
+  `time.session_established_after` seconds (default 90, 0 disables) and sent the client
+  `time.session_established_bytes` (default 1 MiB): a successful, authenticated login with its
+  client IP, for trusting returning players in fail2ban/nftables. The username is read from the
+  Login Start packet as it passes through the proxy.
+
 ## 0.2.12-gl.1 (2026-12-16, fork: George-lewis/lazymc)
 
 Based on upstream `master` after 0.2.11 (unreleased upstream changes included).

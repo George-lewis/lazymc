@@ -4,8 +4,7 @@ use std::net::SocketAddr;
 use bytes::BytesMut;
 use proxy_protocol::version2::{ProxyAddresses, ProxyCommand, ProxyTransportProtocol};
 use proxy_protocol::EncodeError;
-use tokio::io;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, ToSocketAddrs};
 
 use crate::net;
@@ -59,6 +58,10 @@ pub async fn proxy_inbound_outbound_with_queue(
     inbound_queue: &[u8],
     outbound_queue: &[u8],
 ) -> Result<(), Box<dyn Error>> {
+    let peer = inbound.peer_addr().ok().map(|a| a.ip());
+    let tracker = crate::session::Tracker::new(peer);
+    tracker.sniff(outbound_queue);
+
     let (mut ri, mut wi) = inbound.split();
     let (mut ro, mut wo) = outbound.split();
 
@@ -77,11 +80,27 @@ pub async fn proxy_inbound_outbound_with_queue(
     }
 
     let client_to_server = async {
-        io::copy(&mut ri, &mut wo).await?;
+        let mut buf = vec![0u8; 8 * 1024];
+        loop {
+            let n = ri.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            tracker.sniff(&buf[..n]);
+            wo.write_all(&buf[..n]).await?;
+        }
         wo.shutdown().await
     };
     let server_to_client = async {
-        io::copy(&mut ro, &mut wi).await?;
+        let mut buf = vec![0u8; 8 * 1024];
+        loop {
+            let n = ro.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            wi.write_all(&buf[..n]).await?;
+            tracker.sent_to_client(n);
+        }
         wi.shutdown().await
     };
 

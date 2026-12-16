@@ -27,6 +27,12 @@ pub fn invoke(matches: &ArgMatches) -> Result<(), ()> {
     // Rewrite server server.properties file
     rewrite_server_properties(&config);
 
+    // Session logging settings, used by every proxied connection
+    crate::session::configure(
+        config.time.session_established_after,
+        config.time.session_established_bytes,
+    );
+
     // Start server service
     let config = Arc::new(config);
     service::server::service(config)
