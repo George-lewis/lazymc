@@ -47,7 +47,7 @@ clap = { version = "4.0.32", default-features = false, features = [
 ] }
 colored = "2.0"
 derive_builder = "0.20"
-dotenv = "0.15"
+dotenvy = "0.15"
 flate2 = { version = "1.0", default-features = false, features = ["default"] }
 futures = { version = "0.3", default-features = false, features = ["executor"] }
 log = "0.4"

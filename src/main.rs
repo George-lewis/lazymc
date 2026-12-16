@@ -51,7 +51,7 @@ fn main() -> Result<(), ()> {
 /// Initialize logger.
 fn init_log() {
     // Load .env variables
-    let _ = dotenv::dotenv();
+    let _ = dotenvy::dotenv();
 
     // Set default log level if none is set
     if env::var("RUST_LOG").is_err() {
