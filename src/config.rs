@@ -240,6 +240,18 @@ pub struct Time {
     /// Minimum time in seconds to stay online when server is started.
     #[serde(default, alias = "minimum_online_time")]
     pub min_online_time: u32,
+
+    /// Seconds after the server comes online within which a player must have joined after a
+    /// client woke it. If nobody joined, a warning naming the waking client's IP is logged, e.g.
+    /// for fail2ban. A wake without a join usually means the login failed authentication: the
+    /// username is checked against the whitelist before the server (and online-mode) runs.
+    /// 0 to disable.
+    #[serde(default = "default_wake_join_timeout")]
+    pub wake_join_timeout: u32,
+}
+
+fn default_wake_join_timeout() -> u32 {
+    60
 }
 
 impl Default for Time {
@@ -247,6 +259,7 @@ impl Default for Time {
         Self {
             sleep_after: 60,
             min_online_time: 60,
+            wake_join_timeout: default_wake_join_timeout(),
         }
     }
 }

@@ -39,7 +39,7 @@ pub async fn probe(config: Arc<Config>, server: Arc<Server>) -> Result<(), ()> {
     debug!(target: "lazymc::probe", "Starting server probe...");
 
     // Start server if not starting already
-    if Server::start(config.clone(), server.clone(), None).await {
+    if Server::start(config.clone(), server.clone(), None, None).await {
         info!(target: "lazymc::probe", "Starting server to probe...");
     }
 

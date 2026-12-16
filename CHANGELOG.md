@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.12-gl.1 (2026-12-16, fork: George-lewis/lazymc)
+
+Based on upstream `master` after 0.2.11 (unreleased upstream changes included).
+
+- Log the client IP when a client wakes the server, is rejected by the whitelist, or is kicked
+  by lockout, e.g. `Wake from 1.2.3.4 (user 'Name'), starting server...`
+- Warn when a client woke the server but no player joined within `time.wake_join_timeout`
+  seconds (default 60, 0 disables): `Wake from 1.2.3.4 (user 'Name') was not followed by a join
+  within 60s`. The whitelist check before waking only sees the unauthenticated username, so this
+  flags spoofed wakes, e.g. for fail2ban
+- Sanitize client-supplied usernames in log lines (`[A-Za-z0-9_]`, max 16 chars, others become
+  `?`) so they cannot inject text into machine-parsed logs
+- Replace unmaintained `dotenv` with `dotenvy`
+- Update dependencies
+
 ## 0.2.11 (2024-03-16)
 
 - Add support for Minecraft 1.20.3 and 1.20.4

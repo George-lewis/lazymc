@@ -19,6 +19,7 @@ use crate::proto::client::{Client, ClientInfo, ClientState};
 use crate::proto::packet::{self, RawPacket};
 use crate::proto::packets;
 use crate::server::{self, Server};
+use crate::util;
 
 /// The ban message prefix.
 const BAN_MESSAGE_PREFIX: &str = "Your IP address is banned from this server.\nReason: ";
@@ -132,10 +133,17 @@ pub async fn serve(
             // Kick if lockout is enabled
             if config.lockout.enabled {
                 match username {
-                    Some(username) => {
-                        info!(target: "lazymc", "Kicked '{}' because lockout is enabled", username)
-                    }
-                    None => info!(target: "lazymc", "Kicked player because lockout is enabled"),
+                    Some(ref username) => info!(
+                        target: "lazymc",
+                        "Login from {} (user '{}') kicked, lockout is enabled",
+                        client.peer.ip(),
+                        util::log_safe_username(username)
+                    ),
+                    None => info!(
+                        target: "lazymc",
+                        "Login from {} kicked, lockout is enabled",
+                        client.peer.ip()
+                    ),
                 }
                 action::kick(&client, &config.lockout.message, &mut writer).await?;
                 break;
@@ -160,14 +168,25 @@ pub async fn serve(
             // Kick if client is not whitelisted to wake server
             if let Some(ref username) = username {
                 if !server.is_whitelisted(username).await {
-                    info!(target: "lazymc", "User '{}' tried to wake server but is not whitelisted, disconnecting", username);
+                    info!(
+                        target: "lazymc",
+                        "Login from {} (user '{}') not whitelisted to wake server, disconnecting",
+                        client.peer.ip(),
+                        util::log_safe_username(username)
+                    );
                     action::kick(&client, WHITELIST_MESSAGE, &mut writer).await?;
                     break;
                 }
             }
 
             // Start server if not starting yet
-            Server::start(config.clone(), server.clone(), username).await;
+            Server::start(
+                config.clone(),
+                server.clone(),
+                username,
+                Some(client.peer.ip()),
+            )
+            .await;
 
             // Remember inbound packets
             inbound_history.extend(&raw);

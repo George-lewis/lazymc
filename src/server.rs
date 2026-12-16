@@ -1,5 +1,5 @@
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -17,6 +17,7 @@ use crate::mc::ban::{BannedIp, BannedIps};
 use crate::mc::whitelist::Whitelist;
 use crate::os;
 use crate::proto::packets::play::join_game::JoinGameData;
+use crate::util;
 
 /// Server cooldown after the process quit.
 /// Used to give it some more time to quit forgotten threads, such as for RCON.
@@ -34,6 +35,14 @@ const RCON_COOLDOWN: Duration = Duration::from_secs(15);
 /// - 143: https://github.com/timvisee/lazymc/issues/26#issuecomment-1435670029
 /// - 130: https://unix.stackexchange.com/q/386836/61092
 const ALLOWED_EXIT_CODES: [i32; 2] = [130, 143];
+
+/// A client that woke the server, awaiting a player join.
+#[derive(Debug, Clone)]
+struct PendingWake {
+    id: u64,
+    ip: IpAddr,
+    username: Option<String>,
+}
 
 /// Shared server state.
 #[derive(Debug)]
@@ -84,6 +93,12 @@ pub struct Server {
 
     /// Whitelist if enabled.
     whitelist: RwLock<Option<Whitelist>>,
+
+    /// Client wake that has not been followed by a player joining yet.
+    pending_wake: RwLock<Option<PendingWake>>,
+
+    /// Counter to identify wakes.
+    wake_counter: AtomicU64,
 
     /// Lock for exclusive RCON operations.
     #[cfg(feature = "rcon")]
@@ -211,6 +226,9 @@ impl Server {
             // Update last active time if there are online players
             if status.players.online > 0 {
                 self.update_last_active().await;
+
+                // A player joined, any pending wake was legitimate
+                self.pending_wake.write().await.take();
             }
 
             self.status.write().await.replace(status);
@@ -225,7 +243,12 @@ impl Server {
     /// Try to start the server.
     ///
     /// Does nothing if currently not in stopped state.
-    pub async fn start(config: Arc<Config>, server: Arc<Server>, username: Option<String>) -> bool {
+    pub async fn start(
+        config: Arc<Config>,
+        server: Arc<Server>,
+        username: Option<String>,
+        peer: Option<IpAddr>,
+    ) -> bool {
         // Must set state from stopped to starting
         if !server
             .update_state_from(Some(State::Stopped), State::Starting, &config)
@@ -234,10 +257,29 @@ impl Server {
             return false;
         }
 
-        // Log starting message
-        match username {
-            Some(username) => info!(target: "lazymc", "Starting server for '{}'...", username),
-            None => info!(target: "lazymc", "Starting server..."),
+        // Log starting message. The IP comes first and the username is sanitized: these lines
+        // are meant to be machine-parsed (e.g. fail2ban) and the username is client-controlled.
+        let safe_username = username.as_deref().map(util::log_safe_username);
+        match (peer, &safe_username) {
+            (Some(ip), Some(name)) => {
+                info!(target: "lazymc", "Wake from {} (user '{}'), starting server...", ip, name)
+            }
+            (Some(ip), None) => info!(target: "lazymc", "Wake from {}, starting server...", ip),
+            (None, Some(name)) => info!(target: "lazymc", "Starting server for '{}'...", name),
+            (None, None) => info!(target: "lazymc", "Starting server..."),
+        }
+
+        // Track client wakes to report those not followed by a player joining
+        if let Some(ip) = peer {
+            if config.time.wake_join_timeout > 0 {
+                let id = server.wake_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                server.pending_wake.write().await.replace(PendingWake {
+                    id,
+                    ip,
+                    username: safe_username.clone(),
+                });
+                tokio::spawn(check_wake_joined(config.clone(), server.clone(), id));
+            }
         }
 
         // Unfreeze server if it is frozen
@@ -433,6 +475,8 @@ impl Default for Server {
             kill_at: Default::default(),
             banned_ips: Default::default(),
             whitelist: Default::default(),
+            pending_wake: Default::default(),
+            wake_counter: AtomicU64::new(0),
             #[cfg(feature = "rcon")]
             rcon_lock: Semaphore::new(1),
             #[cfg(feature = "rcon")]
@@ -552,7 +596,7 @@ pub async fn invoke_server_cmd(
     // Restart on crash
     if crashed && config.server.wake_on_crash {
         warn!(target: "lazymc", "Server crashed, restarting...");
-        Server::start(config, state, None).await;
+        Server::start(config, state, None, None).await;
     }
 
     Ok(())
@@ -694,6 +738,54 @@ async fn unfreeze_server_signal(config: &Config, server: &Server) -> bool {
         .await;
 
     true
+}
+
+/// After a client woke the server, warn if no player joined within the configured time.
+///
+/// Waits for the server to come online (bounded by the start timeout), then for
+/// `time.wake_join_timeout` seconds. If the wake is still pending by then, nobody joined.
+async fn check_wake_joined(config: Arc<Config>, server: Arc<Server>, id: u64) {
+    let start_limit = match config.server.start_timeout {
+        0 => Duration::from_secs(600),
+        secs => Duration::from_secs(secs as u64 + 5),
+    };
+    let started = Instant::now();
+    loop {
+        match server.state() {
+            State::Started => break,
+            State::Starting if started.elapsed() < start_limit => {
+                time::sleep(Duration::from_secs(1)).await
+            }
+            // Start failed or server stopped again: not the client's fault, forget the wake
+            _ => {
+                let mut pending = server.pending_wake.write().await;
+                if pending.as_ref().map(|w| w.id) == Some(id) {
+                    pending.take();
+                }
+                return;
+            }
+        }
+    }
+
+    time::sleep(Duration::from_secs(config.time.wake_join_timeout as u64)).await;
+
+    let mut pending = server.pending_wake.write().await;
+    if pending.as_ref().map(|w| w.id) != Some(id) {
+        return;
+    }
+    let wake = pending.take().unwrap();
+    match wake.username {
+        Some(name) => warn!(
+            target: "lazymc",
+            "Wake from {} (user '{}') was not followed by a join within {}s",
+            wake.ip, name, config.time.wake_join_timeout
+        ),
+        None => warn!(
+            target: "lazymc",
+            "Wake from {} was not followed by a join within {}s",
+            wake.ip, config.time.wake_join_timeout
+        ),
+    }
 }
 
 #[cfg(test)]

@@ -52,7 +52,7 @@ pub async fn service(config: Arc<Config>) -> Result<(), ()> {
 
     // Initiate server start
     if config.server.wake_on_start {
-        Server::start(config.clone(), server.clone(), None).await;
+        Server::start(config.clone(), server.clone(), None, None).await;
     }
 
     // Spawn additional services: probe and ban manager

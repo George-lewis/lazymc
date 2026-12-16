@@ -77,6 +77,12 @@ command = "java -Xmx1G -Xms1G -jar server.jar --nogui"
 # Minimum time in seconds to stay online when server is started.
 #minimum_online_time = 60
 
+# Log a warning with the client IP if a client woke the server but no player joined within this
+# many seconds after the server came online. Usually a login that failed authentication (the
+# whitelist check before waking only sees the unauthenticated username). Useful for fail2ban.
+# 0 to disable.
+#wake_join_timeout = 60
+
 [motd]
 # MOTD, shown in server browser.
 #
