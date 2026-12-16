@@ -11,7 +11,7 @@ use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::util::log_safe_username;
+use crate::util::{log_login_start, log_safe_username, login_start_uuid};
 
 /// Sniff at most this many bytes of the client stream for the handshake and Login Start.
 const SNIFF_LIMIT: usize = 1024;
@@ -78,7 +78,10 @@ impl Tracker {
         let take = data.len().min(SNIFF_LIMIT - st.sniffed.len());
         st.sniffed.extend_from_slice(&data[..take]);
         match parse_login_username(&st.sniffed) {
-            Parsed::Username(name) => {
+            Parsed::Username(name, uuid) => {
+                if let Some(ip) = self.peer {
+                    log_login_start(ip, &name, uuid.as_deref());
+                }
                 st.username = Some(name);
                 st.finish_sniff();
             }
@@ -128,7 +131,7 @@ impl State {
 
 #[derive(Debug, PartialEq)]
 enum Parsed {
-    Username(String),
+    Username(String, Option<String>),
     NotLogin,
     Incomplete,
 }
@@ -204,7 +207,7 @@ fn parse_login_username(buf: &[u8]) -> Parsed {
         return Parsed::NotLogin;
     }
     match std::str::from_utf8(&ls[p..p + name_len as usize]) {
-        Ok(name) => Parsed::Username(name.to_string()),
+        Ok(name) => Parsed::Username(name.to_string(), login_start_uuid(&ls[1..])),
         Err(_) => Parsed::NotLogin,
     }
 }
@@ -255,14 +258,26 @@ mod tests {
     fn parses_login() {
         let mut buf = handshake(2);
         buf.extend(login_start("Gunter337"));
-        assert_eq!(parse_login_username(&buf), Parsed::Username("Gunter337".into()));
+        assert_eq!(
+            parse_login_username(&buf),
+            Parsed::Username(
+                "Gunter337".into(),
+                Some("00000000-0000-0000-0000-000000000000".into())
+            )
+        );
     }
 
     #[test]
     fn transfer_counts_as_login() {
         let mut buf = handshake(3);
         buf.extend(login_start("Steve"));
-        assert_eq!(parse_login_username(&buf), Parsed::Username("Steve".into()));
+        assert_eq!(
+            parse_login_username(&buf),
+            Parsed::Username(
+                "Steve".into(),
+                Some("00000000-0000-0000-0000-000000000000".into())
+            )
+        );
     }
 
     #[test]
@@ -277,14 +292,21 @@ mod tests {
         let mut buf = handshake(2);
         buf.extend(login_start("Gunter337"));
         for cut in 0..buf.len() - 16 {
-            assert_eq!(parse_login_username(&buf[..cut]), Parsed::Incomplete, "cut {cut}");
+            assert_eq!(
+                parse_login_username(&buf[..cut]),
+                Parsed::Incomplete,
+                "cut {cut}"
+            );
         }
     }
 
     #[test]
     fn garbage_and_legacy_rejected() {
         assert_eq!(parse_login_username(&[0xFE, 0x01]), Parsed::NotLogin);
-        assert_eq!(parse_login_username(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]), Parsed::NotLogin);
+        assert_eq!(
+            parse_login_username(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]),
+            Parsed::NotLogin
+        );
         assert_eq!(parse_login_username(&[0x00]), Parsed::NotLogin);
     }
 

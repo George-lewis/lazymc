@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.12-gl.3 (fork, 2026-12-16)
+
+- Log the player UUID from the Login Start packet, one line per login attempt, both while the
+  server sleeps and on proxied logins:
+  `Login start from <ip> (user '<name>', uuid <uuid>), uuid is client-sent and unverified`.
+  It is sent before authentication, so a modified client can send any UUID; `-` when the
+  client's protocol has none. The existing Login/Wake/Session lines are unchanged.
+
 ## 0.2.12-gl.2 (fork, 2026-12-16)
 
 - Log `Session from <ip> (user '<name>') established` once a proxied login connection has lasted

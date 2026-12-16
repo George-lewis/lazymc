@@ -129,6 +129,10 @@ pub async fn serve(
                 .ok()
                 .map(|p| p.name);
             client_info.username = username.clone();
+            if let Some(ref name) = username {
+                let uuid = util::login_start_uuid(&packet.data);
+                util::log_login_start(client.peer.ip(), name, uuid.as_deref());
+            }
 
             // Kick if lockout is enabled
             if config.lockout.enabled {
